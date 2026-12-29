@@ -2,6 +2,8 @@
 
 Build scripts, compatibility checks, deployment tooling, and in-car test scripts for running Realtek **RTL8812AU / RTL8821AU** (`8812au.ko`) and **RTL8812BU / RTL8822BU** (`88x2bu.ko`) USB Wi-Fi adapters on BMW **HU_ENTRYNAV2** (`3.12.25-FR21.0`) in USB Host mode — with optional static `musl` `wpa_supplicant` + `wpa_cli`.
 
+> **Who this is for:** BMW **HU_ENTRYNAV2 units without built-in Wi-Fi** (no internal WLAN module / factory Wi-Fi antenna). Units with factory internal Wi-Fi can already use BMW's native `wland` / `wlan0` AP directly.
+
 > [!WARNING]
 > **Disclaimer / No Warranty:** This project loads an out-of-tree kernel module and can remount the head unit's root filesystem read-write to install a systemd service. **Use at your own risk.** There is **no warranty** of any kind — the authors are not responsible if it fails to work, causes kernel panics/watchdog reboots, damages your head unit, or bricks your vehicle's hardware. Always verify compatibility first and test in RAM (`/tmp`) before installing persistently.
 
