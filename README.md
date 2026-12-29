@@ -7,7 +7,7 @@ Build scripts, compatibility checks, deployment tooling, and in-car test scripts
 
 > **No proprietary BMW files are included in this repo.** You retrieve the kernel image, config, `kallsyms`, and `cfg80211.ko`/`compat.ko` from your own head unit into the git-ignored `dump/` directory.
 >
-> Release artifacts (`8812au.ko`, static `wpa_supplicant`, `wpa_cli`) can be attached to GitHub Releases; always run `scripts/verify_car_compat.sh` before loading a prebuilt `.ko` on your car.
+> Release artifacts (`8812au.ko`, `88x2bu.ko`, static `wpa_supplicant`, `wpa_cli`) can be attached to GitHub Releases; always run `scripts/verify_car_compat.sh` before loading a prebuilt `.ko` on your car.
 
 ## Supported USB Wi-Fi Adapters
 - **`8812au.ko`** (`CONFIG_RTL8812A=y`, `CONFIG_RTL8821A=y`): **54 USB IDs**
@@ -31,6 +31,26 @@ Build scripts, compatibility checks, deployment tooling, and in-car test scripts
 
 ### Not Supported
 - **TP-Link Archer T2UB Nano** (Wi-Fi+BT combo) and **TX20U** (RTL8832AU / Wi-Fi 6).
+
+## Quick Start (Wireless CarPlay / Android Auto)
+1. **Plug in a supported USB Wi-Fi adapter** (e.g., TP-Link Archer T2U Nano V1) into the **armrest USB port**.
+2. **Verify compatibility first** (read-only check over ENET SSH):
+   ```bash
+   ./scripts/verify_car_compat.sh --ko build/8812au.ko --ssh root@169.254.1.0
+   ```
+   *(Only continue if it prints `=== COMPATIBILITY CHECK PASSED ===`. Use `build/88x2bu.ko` for T3U / T3U Nano / MA30N.)*
+3. **Test in RAM (`/tmp`) before installing persistently:**
+   ```bash
+   ./tests/run_car_tests.sh all        # loads driver as wlan1 + starts 5 GHz ch 36 AP test
+   ./tests/run_car_tests.sh cleanup    # remove /tmp test files when done
+   ```
+4. **Install driver auto-start** (driver + systemd unit only; no test scripts):
+   ```bash
+   ./deploy/push_deploy.sh --dry-run   # preview changes
+   ./deploy/push_deploy.sh             # add --driver 88x2bu or --driver both / --with-wpa-supplicant as needed
+   ```
+   - **`EntryNav2-CarPlay` note:** its `hostapd` fallback backend already targets **`wlan1`** (`wlan0` is only for BMW's native `wland` AP). Optionally add `After=usb-wifi-8812au.service` to `entry-carplay.service`, and set `channel` to `36` (5 GHz) in `EntryNav2-CarPlay`'s `WifiApConfig` instead of its `6U` (2.4 GHz) fallback default.
+   - **Escape hatch:** `ssh root@169.254.1.0 'touch /var/local/data/usb-wifi/disable'` disables auto-load on next boot.
 
 ## Repository Layout
 ```text
