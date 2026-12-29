@@ -1,4 +1,4 @@
-# entrynav2-usb-wifi
+# BMW-EntryNav2-USB-WiFi
 
 Build scripts, compatibility checks, deployment tooling, and in-car test scripts for running Realtek **RTL8812AU / RTL8821AU** (`8812au.ko`) and **RTL8812BU / RTL8822BU** (`88x2bu.ko`) USB Wi-Fi adapters on BMW **HU_ENTRYNAV2** (`3.12.25-FR21.0`) in USB Host mode — with optional static `musl` `wpa_supplicant` + `wpa_cli`.
 
