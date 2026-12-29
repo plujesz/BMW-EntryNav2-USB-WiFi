@@ -1,0 +1,221 @@
+diff --git a/core/rtw_mlme_ext.c b/core/rtw_mlme_ext.c
+index 2b5deb5..62c1ce9 100644
+--- a/core/rtw_mlme_ext.c
++++ b/core/rtw_mlme_ext.c
+@@ -513,6 +513,8 @@ static u8 init_channel_set(_adapter* padapter, u8 ChannelPlan, RT_CHANNEL_INFO *
+ 	}
+ 
+ 	DBG_871X("%s ChannelPlan ID %x Chan num:%d  \n",__FUNCTION__,ChannelPlan,chanset_size);
++	printk(KERN_INFO "8812au: init_channel_set plan=0x%02x wmode=0x%02x 2g=%d 5g=%d total=%d\n",
++	       ChannelPlan, padapter->registrypriv.wireless_mode, b2_4GBand, b5GBand, chanset_size);
+ 	return chanset_size;
+ }
+ 
+diff --git a/hal/hal_com.c b/hal/hal_com.c
+index 08a90fe..4a3fe35 100644
+--- a/hal/hal_com.c
++++ b/hal/hal_com.c
+@@ -95,12 +95,9 @@ hal_com_get_channel_plan(
+ 	u8 chnlPlan;
+ 
+ 	swConfig = _TRUE;
+-	if (!AutoLoadFail)
++	if (!rtw_is_channel_plan_valid(sw_channel_plan))
+ 	{
+-		if (!rtw_is_channel_plan_valid(sw_channel_plan))
+-			swConfig = _FALSE;
+-		if (hw_channel_plan & EEPROM_CHANNEL_PLAN_BY_HW_MASK)
+-			swConfig = _FALSE;
++		swConfig = _FALSE;
+ 	}
+ 
+ 	if (swConfig == _TRUE)
+@@ -111,6 +108,9 @@ hal_com_get_channel_plan(
+ 	if (!rtw_is_channel_plan_valid(chnlPlan))
+ 		chnlPlan = def_channel_plan;
+ 
++	printk(KERN_INFO "8812au: chplan hw=0x%02x sw=0x%02x def=0x%02x autoLoadFail=%d -> 0x%02x\n",
++	       hw_channel_plan, sw_channel_plan, def_channel_plan, AutoLoadFail, chnlPlan);
++
+ 	return chnlPlan;
+ }
+ 
+diff --git a/include/ioctl_cfg80211.h b/include/ioctl_cfg80211.h
+index 8a5f2b9..7067849 100644
+--- a/include/ioctl_cfg80211.h
++++ b/include/ioctl_cfg80211.h
+@@ -63,6 +63,7 @@ struct rtw_wdev_priv
+ 	u8 bandroid_scan;
+ 	bool block;
+ 	bool power_mgmt;
++	u8 rtw_sme_state;
+ 
+ #ifdef CONFIG_CONCURRENT_MODE
+ 	ATOMIC_T ro_ch_to;
+@@ -108,7 +109,7 @@ bool rtw_cfg80211_pwr_mgmt(_adapter *adapter);
+ #elif (LINUX_VERSION_CODE < KERNEL_VERSION(3,6,0))
+ #define rtw_cfg80211_rx_mgmt(adapter, freq, sig_dbm, buf, len, gfp) cfg80211_rx_mgmt((adapter)->pnetdev, freq, sig_dbm, buf, len, gfp)
+ #else
+-#define rtw_cfg80211_rx_mgmt(adapter, freq, sig_dbm, buf, len, gfp) cfg80211_rx_mgmt((adapter)->rtw_wdev, freq, sig_dbm, buf, len, gfp)
++#define rtw_cfg80211_rx_mgmt(adapter, freq, sig_dbm, buf, len, gfp) cfg80211_rx_mgmt((adapter)->rtw_wdev, freq, sig_dbm, buf, len, 0, gfp)
+ #endif
+ 
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(3,4,0))  && !defined(COMPAT_KERNEL_RELEASE)
+diff --git a/os_dep/linux/ioctl_cfg80211.c b/os_dep/linux/ioctl_cfg80211.c
+index d6f04cb..63d4fb1 100644
+--- a/os_dep/linux/ioctl_cfg80211.c
++++ b/os_dep/linux/ioctl_cfg80211.c
+@@ -461,7 +461,7 @@ static int rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_network *pnet
+ 	}
+ */
+ 
+-	cfg80211_put_bss(bss);
++	cfg80211_put_bss(wiphy, bss);
+ 
+ exit:	
+ 	return ret;
+@@ -535,14 +535,15 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter)
+ 	else 
+ 	#endif
+ 	{
+-		DBG_8192C("pwdev->sme_state(b)=%d\n", pwdev->sme_state);
++		DBG_8192C("pwdev->sme_state(b)=%d\n", wdev_to_priv(pwdev)->rtw_sme_state);
++		wdev_to_priv(pwdev)->rtw_sme_state = 2;
+ 		cfg80211_connect_result(padapter->pnetdev, cur_network->network.MacAddress
+ 			, pmlmepriv->assoc_req+sizeof(struct rtw_ieee80211_hdr_3addr)+2
+ 			, pmlmepriv->assoc_req_len-sizeof(struct rtw_ieee80211_hdr_3addr)-2
+ 			, pmlmepriv->assoc_rsp+sizeof(struct rtw_ieee80211_hdr_3addr)+6
+ 			, pmlmepriv->assoc_rsp_len-sizeof(struct rtw_ieee80211_hdr_3addr)-6
+ 			, WLAN_STATUS_SUCCESS, GFP_ATOMIC);
+-		DBG_8192C("pwdev->sme_state(a)=%d\n", pwdev->sme_state);
++		DBG_8192C("pwdev->sme_state(a)=%d\n", wdev_to_priv(pwdev)->rtw_sme_state);
+ 	}
+ }
+ 
+@@ -585,17 +586,20 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter)
+ #endif //CONFIG_P2P
+ 
+ 	if (!padapter->mlmepriv.not_indic_disco) {
+-		DBG_8192C("pwdev->sme_state(b)=%d\n", pwdev->sme_state);
++		DBG_8192C("pwdev->sme_state(b)=%d\n", wdev_to_priv(pwdev)->rtw_sme_state);
+ 
+-		if(pwdev->sme_state==CFG80211_SME_CONNECTING)
+-			cfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0, 
++		if (wdev_to_priv(pwdev)->rtw_sme_state == 1) {
++			cfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0,
+ 				WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC/*GFP_KERNEL*/);
+-		else if(pwdev->sme_state==CFG80211_SME_CONNECTED)
++			wdev_to_priv(pwdev)->rtw_sme_state = 0;
++		} else if (wdev_to_priv(pwdev)->rtw_sme_state == 2) {
+ 			cfg80211_disconnected(padapter->pnetdev, 0, NULL, 0, GFP_ATOMIC);
++			wdev_to_priv(pwdev)->rtw_sme_state = 0;
++		}
+ 		//else
+-			//DBG_8192C("pwdev->sme_state=%d\n", pwdev->sme_state);
++			//DBG_8192C("pwdev->sme_state=%d\n", wdev_to_priv(pwdev)->rtw_sme_state);
+ 
+-		DBG_8192C("pwdev->sme_state(a)=%d\n", pwdev->sme_state);
++		DBG_8192C("pwdev->sme_state(a)=%d\n", wdev_to_priv(pwdev)->rtw_sme_state);
+ 	}
+ }
+  	
+@@ -2766,7 +2770,9 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
+ 
+ 	//rtw_set_802_11_encryption_mode(padapter, padapter->securitypriv.ndisencryptstatus);
+ 
++	wdev_to_priv(padapter->rtw_wdev)->rtw_sme_state = 1;
+ 	if (rtw_set_802_11_ssid(padapter, &ndis_ssid) == _FALSE) {
++		wdev_to_priv(padapter->rtw_wdev)->rtw_sme_state = 0;
+ 		ret = -1;
+ 		goto exit;
+ 	}
+@@ -4543,33 +4549,13 @@ exit:
+ }
+ 
+ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,6,0))
+ 	struct wireless_dev *wdev,
+-#else
+-	struct net_device *ndev,
+-#endif
+-	struct ieee80211_channel *chan,
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,38)) || defined(COMPAT_KERNEL_RELEASE)
+-	bool offchan,
+-#endif
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3,8,0))
+-	enum nl80211_channel_type channel_type,
+-	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,37)) || defined(COMPAT_KERNEL_RELEASE)
+-	bool channel_type_valid,
+-	#endif
+-#endif
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,38)) || defined(COMPAT_KERNEL_RELEASE)
+-	unsigned int wait,
+-#endif
+-	const u8 *buf, size_t len,
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,2,0))
+-	bool no_cck,
+-#endif
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,3,0))
+-	bool dont_wait_for_ack,
+-#endif
++	struct cfg80211_mgmt_tx_params *params,
+ 	u64 *cookie)
+ {
++	struct ieee80211_channel *chan = params->chan;
++	const u8 *buf = params->buf;
++	size_t len = params->len;
+ 	_adapter *padapter = (_adapter *)wiphy_to_adapter(wiphy);
+ 	struct rtw_wdev_priv *pwdev_priv = wdev_to_priv(padapter->rtw_wdev);
+ 	int ret = 0;
+diff --git a/os_dep/linux/usb_intf.c b/os_dep/linux/usb_intf.c
+index ca2fa16..39b087a 100644
+--- a/os_dep/linux/usb_intf.c
++++ b/os_dep/linux/usb_intf.c
+@@ -309,6 +309,7 @@ static struct usb_device_id rtw_usb_id_tbl[] ={
+ 	{USB_DEVICE(0x3823, 0x6249),.driver_info = RTL8821}, /* Obihai - OBiWiFi */
+ 	{USB_DEVICE(0x0bda, 0x0823),.driver_info = RTL8821}, /* I-O DATA - WNPU583B */
+ 	{USB_DEVICE(0x2357, 0x011e),.driver_info = RTL8821}, /* TP-Link - Archer T2U Nano, AC600 */
++	{USB_DEVICE(0x2357, 0x011f),.driver_info = RTL8821}, /* TP-Link - Archer T2U v3, AC600 */
+ 	{USB_DEVICE(0x2357, 0x0120),.driver_info = RTL8821}, /* TP-Link - Archer T2U Plus, AC600 */
+ #endif
+ 
+diff --git a/os_dep/osdep_service.c b/os_dep/osdep_service.c
+index bbc2d6c..8e80a3d 100644
+--- a/os_dep/osdep_service.c
++++ b/os_dep/osdep_service.c
+@@ -1555,7 +1555,11 @@ static int isFileReadable(char *path)
+ 		ret = PTR_ERR(fp);
+ 	}
+ 	else {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+ 		ret = kernel_read(fp, &buf, 1, NULL);
++#else
++		ret = kernel_read(fp, 0, &buf, 1);
++#endif
+ 		closeFile(fp);
+ 	}
+ 	return ret;
+@@ -1577,7 +1581,11 @@ static int retriveFromFile(char *path, u8* buf, u32 sz)
+ 		if( 0 == (ret=openFile(&fp,path, O_RDONLY, 0)) ){
+ 			DBG_871X("%s openFile path:%s fp=%p\n",__FUNCTION__, path ,fp);
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+ 			ret = kernel_read(fp, buf, sz, NULL);
++#else
++			ret = kernel_read(fp, 0, buf, sz);
++#endif
+ 			closeFile(fp);
+ 
+ 			DBG_871X("%s readFile, ret:%d\n",__FUNCTION__, ret);
+@@ -1608,7 +1616,11 @@ static int storeToFile(char *path, u8* buf, u32 sz)
+ 		if( 0 == (ret=openFile(&fp, path, O_CREAT|O_WRONLY, 0666)) ) {
+ 			DBG_871X("%s openFile path:%s fp=%p\n",__FUNCTION__, path ,fp);
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+ 			ret = kernel_write(fp, buf, sz, NULL);
++#else
++			ret = kernel_write(fp, buf, sz, 0);
++#endif
+ 			closeFile(fp);
+ 
+ 			DBG_871X("%s writeFile, ret:%d\n",__FUNCTION__, ret);

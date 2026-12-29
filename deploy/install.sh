@@ -1,0 +1,143 @@
+#!/bin/sh
+# Minimal POSIX sh installer for the EntryNav2 USB Wi-Fi driver (8812au.ko).
+# Installs only the driver loader + systemd unit (+ optional static wpa_supplicant/wpa_cli).
+# Never deploys test/lylink scripts or modifies BMW udev/hostapd configs.
+set -eu
+
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+ROOT="/"
+STAGE_DIR="$SCRIPT_DIR"
+DRIVER="8812au"
+WITH_WPA=0
+WITH_SYSTEMD=1
+NO_REMOUNT=0
+DRY_RUN=0
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh [options]
+  --root PATH            Target root directory (default: /; useful for fake-root testing)
+  --stage PATH           Directory containing 8812au.ko/88x2bu.ko, load.sh, unit (+ optional wpa_*)
+  --driver NAME          Driver to install: 8812au (default) | 88x2bu | both
+  --with-wpa-supplicant  Also install static wpa_supplicant and wpa_cli to /opt/usb-wifi/
+  --no-systemd           Skip installing/enabling usb-wifi-8812au.service
+  --no-remount           Skip mount -o remount,rw/ro /
+  --dry-run              Print planned actions without modifying anything
+  -h, --help             Show help
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --root) ROOT=$2; shift 2 ;;
+    --stage) STAGE_DIR=$2; shift 2 ;;
+    --driver) DRIVER=$2; shift 2 ;;
+    --with-wpa-supplicant) WITH_WPA=1; shift ;;
+    --no-systemd) WITH_SYSTEMD=0; shift ;;
+    --no-remount) NO_REMOUNT=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "install.sh: unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+case "$DRIVER" in
+  8812au|88x2bu|both) ;;
+  *) echo "install.sh: invalid --driver '$DRIVER' (expected 8812au|88x2bu|both)" >&2; exit 2 ;;
+esac
+
+if [ "$ROOT" = "/" ]; then
+  R=""
+  IS_LIVE_ROOT=1
+else
+  R=${ROOT%/}
+  IS_LIVE_ROOT=0
+  NO_REMOUNT=1
+fi
+
+OPT_DIR="$R/opt/usb-wifi"
+UNIT_DST="$R/etc/systemd/system/usb-wifi-8812au.service"
+DATA_DIR="$R/var/local/data/usb-wifi"
+
+run() {
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '[dry-run] %s\n' "$*"
+  else
+    "$@"
+  fi
+}
+
+require_file() {
+  if [ ! -f "$1" ]; then
+    echo "install.sh: missing required file: $1" >&2
+    exit 1
+  fi
+}
+
+if [ "$DRIVER" = "8812au" ] || [ "$DRIVER" = "both" ]; then
+  require_file "$STAGE_DIR/8812au.ko"
+fi
+if [ "$DRIVER" = "88x2bu" ] || [ "$DRIVER" = "both" ]; then
+  require_file "$STAGE_DIR/88x2bu.ko"
+fi
+require_file "$STAGE_DIR/load.sh"
+if [ "$WITH_SYSTEMD" = "1" ]; then
+  require_file "$STAGE_DIR/usb-wifi-8812au.service"
+fi
+if [ "$WITH_WPA" = "1" ]; then
+  require_file "$STAGE_DIR/wpa_supplicant"
+fi
+
+REMOUNTED_RW=0
+cleanup() {
+  if [ "$REMOUNTED_RW" = "1" ] && [ "$DRY_RUN" = "0" ]; then
+    sync
+    mount -o remount,ro / || echo "install.sh: warning: failed to remount / ro" >&2
+  fi
+}
+trap cleanup EXIT
+
+if [ "$IS_LIVE_ROOT" = "1" ] && [ "$NO_REMOUNT" = "0" ]; then
+  echo "--- Remounting / read-write ---"
+  run mount -o remount,rw /
+  REMOUNTED_RW=1
+fi
+
+echo "--- Installing driver files ($DRIVER) to $OPT_DIR ---"
+run mkdir -p "$OPT_DIR" "$DATA_DIR"
+if [ "$DRIVER" = "8812au" ] || [ "$DRIVER" = "both" ]; then
+  run cp "$STAGE_DIR/8812au.ko" "$OPT_DIR/8812au.ko"
+  run chmod 0644 "$OPT_DIR/8812au.ko"
+fi
+if [ "$DRIVER" = "88x2bu" ] || [ "$DRIVER" = "both" ]; then
+  run cp "$STAGE_DIR/88x2bu.ko" "$OPT_DIR/88x2bu.ko"
+  run chmod 0644 "$OPT_DIR/88x2bu.ko"
+fi
+run cp "$STAGE_DIR/load.sh" "$OPT_DIR/load.sh"
+run chmod 0755 "$OPT_DIR/load.sh"
+
+if [ "$WITH_WPA" = "1" ]; then
+  echo "--- Installing static wpa_supplicant (+ wpa_cli if present) ---"
+  run cp "$STAGE_DIR/wpa_supplicant" "$OPT_DIR/wpa_supplicant"
+  run chmod 0755 "$OPT_DIR/wpa_supplicant"
+  if [ -f "$STAGE_DIR/wpa_cli" ]; then
+    run cp "$STAGE_DIR/wpa_cli" "$OPT_DIR/wpa_cli"
+    run chmod 0755 "$OPT_DIR/wpa_cli"
+  fi
+fi
+
+if [ "$WITH_SYSTEMD" = "1" ]; then
+  echo "--- Installing systemd unit: $UNIT_DST ---"
+  run mkdir -p "$R/etc/systemd/system"
+  run cp "$STAGE_DIR/usb-wifi-8812au.service" "$UNIT_DST"
+  run chmod 0644 "$UNIT_DST"
+  if [ "$IS_LIVE_ROOT" = "1" ] && command -v systemctl >/dev/null 2>&1; then
+    run systemctl daemon-reload
+    run systemctl enable usb-wifi-8812au.service
+  fi
+fi
+
+echo "=== install.sh complete ==="
+echo "  Killswitch (disable on next boot): touch /var/local/data/usb-wifi/disable"
+echo "  Optional overrides:                /var/local/data/usb-wifi/usb-wifi.conf"

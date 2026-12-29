@@ -1,0 +1,21 @@
+# Build workspace (toolchains, kernel tree, wl18xx, backports, tarballs, outputs)
+build/
+
+# Retrieved BMW EntryNav2 kernel image, config, kallsyms, modules, and Symvers
+# (never commit proprietary firmware/kernel dumps)
+dump/
+en2_dump_*/
+
+# Build & editor artifacts
+*.ko
+*.o
+*.mod.c
+*.cmd
+modules.order
+*.log
+*.tar
+*.tar.gz
+*.tar.xz
+*.tar.bz2
+*.swp
+*~

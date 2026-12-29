@@ -1,0 +1,13 @@
+[Unit]
+Description=Load Realtek USB Wi-Fi driver (8812au/88x2bu, EntryNav2)
+After=local-fs.target systemd-udev-settle.service
+ConditionPathExists=!/var/local/data/usb-wifi/disable
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/usb-wifi/load.sh
+# Intentionally no ExecStop rmmod: gnab/rtl8812au v4.2.3 can hang/panic on unload.
+
+[Install]
+WantedBy=multi-user.target

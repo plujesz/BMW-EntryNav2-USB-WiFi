@@ -1,0 +1,74 @@
+diff --git a/os_dep/linux/ioctl_cfg80211.c b/os_dep/linux/ioctl_cfg80211.c
+index c4f053b..3e8d860 100755
+--- a/os_dep/linux/ioctl_cfg80211.c
++++ b/os_dep/linux/ioctl_cfg80211.c
+@@ -1030,7 +1030,7 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
+ 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+ 	struct wlan_network  *cur_network = &(pmlmepriv->cur_network);
+ 	struct wireless_dev *pwdev = padapter->rtw_wdev;
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0)) || defined(CONFIG_TI_R85_CFG80211)
+ 	struct wiphy *wiphy = pwdev->wiphy;
+ 	int freq = 2412;
+ 	struct ieee80211_channel *notify_channel;
+@@ -1079,7 +1079,7 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
+ 			RTW_PRINT(FUNC_ADPT_FMT" BSS not found !!\n", FUNC_ADPT_ARG(padapter));
+ 	}
+ 	/* notify cfg80211 that device joined an IBSS */
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0)) || defined(CONFIG_TI_R85_CFG80211)
+ 	freq = rtw_ch2freq(cur_network->network.Configuration.DSConfig);
+ 	if (1)
+ 		RTW_INFO("chan: %d, freq: %d\n", cur_network->network.Configuration.DSConfig, freq);
+@@ -7657,7 +7657,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
+ #else
+ 	struct net_device *ndev,
+ #endif
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)
++#if ((LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)) && !defined(CONFIG_TI_R85_CFG80211)
+ 	struct ieee80211_channel *chan,
+ 	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38)) || defined(COMPAT_KERNEL_RELEASE)
+ 	bool offchan,
+@@ -7683,7 +7683,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
+ #endif
+ 	u64 *cookie)
+ {
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE) || defined(CONFIG_TI_R85_CFG80211)
+ 	struct ieee80211_channel *chan = params->chan;
+ 	const u8 *buf = params->buf;
+ 	size_t len = params->len;
+diff --git a/os_dep/linux/usb_intf.c b/os_dep/linux/usb_intf.c
+index 7e46b15..3d29648 100644
+--- a/os_dep/linux/usb_intf.c
++++ b/os_dep/linux/usb_intf.c
+@@ -248,6 +248,7 @@ static struct usb_device_id rtw_usb_id_tbl[] = {
+ 	{USB_DEVICE_AND_INTERFACE_INFO(0x2357, 0x012d, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* TP-Link Archer T3U V1 */
+ 	{USB_DEVICE_AND_INTERFACE_INFO(0x2357, 0x012e, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* TP-Link Archer T3U Nano */
+ 	{USB_DEVICE_AND_INTERFACE_INFO(0x2357, 0x0138, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* TP-Link Archer T3U Plus V1 */
++	{USB_DEVICE_AND_INTERFACE_INFO(0x2c4e, 0x010a, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* Mercusys MA30N */
+ 	{USB_DEVICE_AND_INTERFACE_INFO(0x7392, 0xB822, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* Edimax EW-7822ULC */
+ 	{USB_DEVICE_AND_INTERFACE_INFO(0x7392, 0xC822, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* Edimax EW-7822UTC */
+ 	{USB_DEVICE_AND_INTERFACE_INFO(0x20F4, 0x808A, 0xff, 0xff, 0xff), .driver_info = RTL8822B}, /* TRENDnet TEW-808UBM */
+diff --git a/os_dep/linux/wifi_regd.c b/os_dep/linux/wifi_regd.c
+index c4bfc00..2dfb033 100644
+--- a/os_dep/linux/wifi_regd.c
++++ b/os_dep/linux/wifi_regd.c
+@@ -64,7 +64,7 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
+ 		}
+ 
+ 		if (channel_set[i].ScanType == SCAN_PASSIVE) {
+-			#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
++			#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) && !defined(CONFIG_TI_R85_CFG80211)
+ 			ch->flags |= IEEE80211_CHAN_NO_IBSS | IEEE80211_CHAN_PASSIVE_SCAN;
+ 			#else
+ 			ch->flags |= IEEE80211_CHAN_NO_IR;
+@@ -111,7 +111,7 @@ int rtw_regd_init(struct wiphy *wiphy)
+ 	wiphy->reg_notifier = rtw_reg_notifier;
+ #endif
+ 
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) && !defined(CONFIG_TI_R85_CFG80211)
+ 	wiphy->flags |= WIPHY_FLAG_CUSTOM_REGULATORY;
+ 	wiphy->flags &= ~WIPHY_FLAG_STRICT_REGULATORY;
+ 	wiphy->flags &= ~WIPHY_FLAG_DISABLE_BEACON_HINTS;

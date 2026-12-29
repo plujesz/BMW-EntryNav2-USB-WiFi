@@ -1,0 +1,97 @@
+#!/bin/sh
+# Idempotent boot loader for Realtek 8812au.ko / 88x2bu.ko on BMW EntryNav2.
+# Intentionally never calls rmmod (Realtek out-of-tree drivers can hang/panic on unload).
+set -eu
+
+OPT_DIR="${OPT_DIR:-/opt/usb-wifi}"
+CONF_PATH="${CONF_PATH:-/var/local/data/usb-wifi/usb-wifi.conf}"
+
+DRIVER="auto"
+IFACE="wlan1"
+REGDOM="PL"
+CHANNEL_PLAN="0x11"
+POWER_MGNT="0"
+IPS_MODE="0"
+ENUSBSS="0"
+WAIT_IFACE_SEC="10"
+BRING_UP="0"
+
+# Safe key=value parser (does not execute arbitrary shell code from config)
+if [ -f "$CONF_PATH" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) continue ;;
+      DRIVER=*)       DRIVER="${line#DRIVER=}" ;;
+      IFACE=*)        IFACE="${line#IFACE=}" ;;
+      REGDOM=*)       REGDOM="${line#REGDOM=}" ;;
+      CHANNEL_PLAN=*) CHANNEL_PLAN="${line#CHANNEL_PLAN=}" ;;
+      POWER_MGNT=*)   POWER_MGNT="${line#POWER_MGNT=}" ;;
+      IPS_MODE=*)     IPS_MODE="${line#IPS_MODE=}" ;;
+      ENUSBSS=*)      ENUSBSS="${line#ENUSBSS=}" ;;
+      WAIT_IFACE_SEC=*) WAIT_IFACE_SEC="${line#WAIT_IFACE_SEC=}" ;;
+      BRING_UP=*)     BRING_UP="${line#BRING_UP=}" ;;
+    esac
+  done < "$CONF_PATH"
+fi
+
+load_one() {
+  mod="$1"
+  ko="$OPT_DIR/${mod}.ko"
+  if [ ! -f "$ko" ]; then
+    return 1
+  fi
+  if grep -q "^${mod} " /proc/modules 2>/dev/null; then
+    echo "usb-wifi: ${mod} already loaded"
+  else
+    insmod "$ko" \
+      "ifname=$IFACE" \
+      "rtw_channel_plan=$CHANNEL_PLAN" \
+      "rtw_power_mgnt=$POWER_MGNT" \
+      "rtw_ips_mode=$IPS_MODE" \
+      "rtw_enusbss=$ENUSBSS"
+    echo "usb-wifi: loaded ${mod} (ifname=$IFACE chplan=$CHANNEL_PLAN ps=$POWER_MGNT ips=$IPS_MODE usbss=$ENUSBSS)"
+  fi
+  return 0
+}
+
+if ! grep -q '^cfg80211 ' /proc/modules 2>/dev/null; then
+  modprobe cfg80211
+fi
+
+LOADED=0
+case "$DRIVER" in
+  8812au|88x2bu)
+    load_one "$DRIVER" && LOADED=1 || { echo "usb-wifi: module not found: $OPT_DIR/${DRIVER}.ko" >&2; exit 1; }
+    ;;
+  both|auto)
+    load_one 8812au && LOADED=1 || true
+    load_one 88x2bu && LOADED=1 || true
+    if [ "$LOADED" -eq 0 ]; then
+      echo "usb-wifi: no driver module found in $OPT_DIR" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "usb-wifi: invalid DRIVER='$DRIVER' (expected auto|8812au|88x2bu|both)" >&2
+    exit 1
+    ;;
+esac
+
+# Wait for interface if a USB adapter is already attached (non-fatal for hotplug)
+i=0
+while [ ! -d "/sys/class/net/$IFACE" ] && [ "$i" -lt "$WAIT_IFACE_SEC" ]; do
+  sleep 1
+  i=$((i + 1))
+done
+
+if [ -d "/sys/class/net/$IFACE" ]; then
+  if command -v iw >/dev/null 2>&1; then
+    iw reg set "$REGDOM" || echo "usb-wifi: warning: iw reg set $REGDOM failed" >&2
+  fi
+  if [ "$BRING_UP" = "1" ]; then
+    ip link set "$IFACE" up || echo "usb-wifi: warning: ip link set $IFACE up failed" >&2
+  fi
+  echo "usb-wifi: $IFACE ready (regdom=$REGDOM)"
+else
+  echo "usb-wifi: $IFACE not present yet (adapter not plugged in; driver remains loaded for hotplug)"
+fi
