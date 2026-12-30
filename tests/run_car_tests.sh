@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-KO_LOCAL="${KO_LOCAL:-$ROOT_DIR/build/8812au.ko}"
+KO_LOCAL="${KO_LOCAL:-}"
 CAR_HOST="${CAR_HOST:-169.254.1.0}"
 CAR_USER="${CAR_USER:-root}"
 CAR_PASS="${CAR_PASS:-}"
@@ -24,17 +24,40 @@ _ssh() {
   fi
 }
 
+resolve_ko() {
+  if [ -n "$KO_LOCAL" ]; then
+    KO_NAME="$(basename "$KO_LOCAL")"
+    return 0
+  fi
+  local detected=""
+  detected="$(_ssh 'sh -s -- --detect' < "$ROOT_DIR/deploy/load.sh" || true)"
+  for m in $detected 8812au 88x2bu 8852bu; do
+    if [ -f "$ROOT_DIR/build/${m}.ko" ]; then
+      KO_LOCAL="$ROOT_DIR/build/${m}.ko"
+      KO_NAME="${m}.ko"
+      return 0
+    fi
+  done
+  echo "ERROR: no driver module found in $ROOT_DIR/build/ (set KO_LOCAL=...)" >&2
+  exit 1
+}
+
 upload() {
+  resolve_ko
   if [ ! -f "$KO_LOCAL" ]; then
-    echo "ERROR: $KO_LOCAL not found. Run ./script.sh first."
+    echo "ERROR: $KO_LOCAL not found." >&2
     exit 1
   fi
-  echo "=== Uploading 8812au.ko and test scripts to $CAR_USER@$CAR_HOST:$REMOTE_DIR ==="
+  echo "=== Uploading $KO_NAME and test scripts to $CAR_USER@$CAR_HOST:$REMOTE_DIR ==="
   _ssh "mkdir -p '$REMOTE_DIR'"
-  _ssh "cat > '$REMOTE_DIR/8812au.ko'" < "$KO_LOCAL"
+  _ssh "cat > '$REMOTE_DIR/$KO_NAME'" < "$KO_LOCAL"
   for s in test_load_driver.sh test_ap.sh test_lylink_wifi.sh; do
     _ssh "cat > '$REMOTE_DIR/$s' && chmod +x '$REMOTE_DIR/$s'" < "$ROOT_DIR/tests/$s"
   done
+  if [ -f "$ROOT_DIR/build/usbswitch/usbswitch" ]; then
+    echo "Uploading usbswitch"
+    _ssh "cat > '$REMOTE_DIR/usbswitch' && chmod +x '$REMOTE_DIR/usbswitch'" < "$ROOT_DIR/build/usbswitch/usbswitch"
+  fi
   WPA_SUPPLICANT_BIN="${WPA_SUPPLICANT_BIN:-$ROOT_DIR/build/wpa_supplicant/wpa_supplicant}"
   if [ -f "$WPA_SUPPLICANT_BIN" ]; then
     echo "Uploading wpa_supplicant: $WPA_SUPPLICANT_BIN"
@@ -67,7 +90,8 @@ case "$CMD" in
     upload
     ;;
   load)
-    _ssh "$ENV_STR sh '$REMOTE_DIR/test_load_driver.sh' '$REMOTE_DIR/8812au.ko'"
+    resolve_ko
+    _ssh "$ENV_STR sh '$REMOTE_DIR/test_load_driver.sh' '$REMOTE_DIR/$KO_NAME'"
     ;;
   ap)
     _ssh "$ENV_STR sh '$REMOTE_DIR/test_ap.sh' '${SUB:-start}'"
@@ -81,7 +105,7 @@ case "$CMD" in
     ;;
   all)
     upload
-    _ssh "$ENV_STR sh '$REMOTE_DIR/test_load_driver.sh' '$REMOTE_DIR/8812au.ko'"
+    _ssh "$ENV_STR sh '$REMOTE_DIR/test_load_driver.sh' '$REMOTE_DIR/$KO_NAME'"
     _ssh "$ENV_STR sh '$REMOTE_DIR/test_ap.sh' start"
     ;;
   *)

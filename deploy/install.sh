@@ -1,6 +1,6 @@
 #!/bin/sh
-# Minimal POSIX sh installer for the EntryNav2 USB Wi-Fi driver (8812au.ko).
-# Installs only the driver loader + systemd unit (+ optional static wpa_supplicant/wpa_cli).
+# Minimal POSIX sh installer for the EntryNav2 USB Wi-Fi drivers (8812au.ko, 88x2bu.ko, 8852bu.ko).
+# Installs only the driver loader + optional usbswitch + systemd unit (+ optional static wpa_supplicant/wpa_cli).
 # Never deploys test/lylink scripts or modifies BMW udev/hostapd configs.
 set -eu
 
@@ -18,8 +18,8 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [options]
   --root PATH            Target root directory (default: /; useful for fake-root testing)
-  --stage PATH           Directory containing 8812au.ko/88x2bu.ko, load.sh, unit (+ optional wpa_*)
-  --driver NAME          Driver to install: auto (default) | 8812au | 88x2bu | both
+  --stage PATH           Directory containing *.ko, load.sh, unit (+ optional usbswitch, wpa_*)
+  --driver NAME          Driver to install: auto (default) | 8812au | 88x2bu | 8852bu | both | all
   --with-wpa-supplicant  Also install static wpa_supplicant and wpa_cli to /opt/usb-wifi/
   --no-systemd           Skip installing/enabling usb-wifi-8812au.service
   --no-remount           Skip mount -o remount,rw/ro /
@@ -43,8 +43,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$DRIVER" in
-  auto|8812au|88x2bu|both) ;;
-  *) echo "install.sh: invalid --driver '$DRIVER' (expected auto|8812au|88x2bu|both)" >&2; exit 2 ;;
+  auto|8812au|88x2bu|8852bu|both|all) ;;
+  *) echo "install.sh: invalid --driver '$DRIVER' (expected auto|8812au|88x2bu|8852bu|both|all)" >&2; exit 2 ;;
 esac
 
 if [ "$ROOT" = "/" ]; then
@@ -76,44 +76,54 @@ require_file() {
 }
 
 require_file "$STAGE_DIR/load.sh"
-if [ "$DRIVER" = "auto" ]; then
-  DETECTED="$(sh "$STAGE_DIR/load.sh" --detect)"
-  case "$DETECTED" in
-    8812au)
-      echo "install.sh: auto-detected 8812au adapter"
-      DRIVER="8812au"
-      ;;
-    88x2bu)
-      echo "install.sh: auto-detected 88x2bu adapter"
-      DRIVER="88x2bu"
-      ;;
-    "8812au 88x2bu")
-      echo "install.sh: auto-detected both 8812au and 88x2bu adapters"
-      DRIVER="both"
-      ;;
-    *)
-      if [ -f "$STAGE_DIR/8812au.ko" ] && [ -f "$STAGE_DIR/88x2bu.ko" ]; then
-        echo "install.sh: no supported USB adapter detected; installing both drivers"
-        DRIVER="both"
-      elif [ -f "$STAGE_DIR/8812au.ko" ]; then
-        echo "install.sh: no supported USB adapter detected; installing available 8812au.ko"
-        DRIVER="8812au"
-      elif [ -f "$STAGE_DIR/88x2bu.ko" ]; then
-        echo "install.sh: no supported USB adapter detected; installing available 88x2bu.ko"
-        DRIVER="88x2bu"
+
+case "$DRIVER" in
+  8812au|88x2bu|8852bu)
+    SELECTED_MODS="$DRIVER"
+    ;;
+  both)
+    SELECTED_MODS="8812au 88x2bu"
+    ;;
+  all)
+    SELECTED_MODS=""
+    for m in 8812au 88x2bu 8852bu; do
+      [ -f "$STAGE_DIR/${m}.ko" ] && SELECTED_MODS="${SELECTED_MODS:+$SELECTED_MODS }$m"
+    done
+    if [ -z "$SELECTED_MODS" ]; then
+      echo "install.sh: no driver module (.ko) found in $STAGE_DIR" >&2
+      exit 1
+    fi
+    ;;
+  auto)
+    DETECTED="$(sh "$STAGE_DIR/load.sh" --detect)"
+    SELECTED_MODS=""
+    if [ -n "$DETECTED" ]; then
+      echo "install.sh: auto-detected adapter driver(s): $DETECTED"
+      for m in $DETECTED; do
+        if [ -f "$STAGE_DIR/${m}.ko" ]; then
+          SELECTED_MODS="${SELECTED_MODS:+$SELECTED_MODS }$m"
+        else
+          echo "install.sh: warning: detected $m adapter, but $STAGE_DIR/${m}.ko is missing" >&2
+        fi
+      done
+    fi
+    if [ -z "$SELECTED_MODS" ]; then
+      for m in 8812au 88x2bu 8852bu; do
+        [ -f "$STAGE_DIR/${m}.ko" ] && SELECTED_MODS="${SELECTED_MODS:+$SELECTED_MODS }$m"
+      done
+      if [ -n "$SELECTED_MODS" ]; then
+        echo "install.sh: installing available driver(s): $SELECTED_MODS"
       else
         echo "install.sh: no driver module (.ko) found in $STAGE_DIR" >&2
         exit 1
       fi
-      ;;
-  esac
-fi
-if [ "$DRIVER" = "8812au" ] || [ "$DRIVER" = "both" ]; then
-  require_file "$STAGE_DIR/8812au.ko"
-fi
-if [ "$DRIVER" = "88x2bu" ] || [ "$DRIVER" = "both" ]; then
-  require_file "$STAGE_DIR/88x2bu.ko"
-fi
+    fi
+    ;;
+esac
+
+for m in $SELECTED_MODS; do
+  require_file "$STAGE_DIR/${m}.ko"
+done
 if [ "$WITH_SYSTEMD" = "1" ]; then
   require_file "$STAGE_DIR/usb-wifi-8812au.service"
 fi
@@ -136,18 +146,20 @@ if [ "$IS_LIVE_ROOT" = "1" ] && [ "$NO_REMOUNT" = "0" ]; then
   REMOUNTED_RW=1
 fi
 
-echo "--- Installing driver files ($DRIVER) to $OPT_DIR ---"
+echo "--- Installing driver files ($SELECTED_MODS) to $OPT_DIR ---"
 run mkdir -p "$OPT_DIR" "$DATA_DIR"
-if [ "$DRIVER" = "8812au" ] || [ "$DRIVER" = "both" ]; then
-  run cp "$STAGE_DIR/8812au.ko" "$OPT_DIR/8812au.ko"
-  run chmod 0644 "$OPT_DIR/8812au.ko"
-fi
-if [ "$DRIVER" = "88x2bu" ] || [ "$DRIVER" = "both" ]; then
-  run cp "$STAGE_DIR/88x2bu.ko" "$OPT_DIR/88x2bu.ko"
-  run chmod 0644 "$OPT_DIR/88x2bu.ko"
-fi
+for m in $SELECTED_MODS; do
+  run cp "$STAGE_DIR/${m}.ko" "$OPT_DIR/${m}.ko"
+  run chmod 0644 "$OPT_DIR/${m}.ko"
+done
 run cp "$STAGE_DIR/load.sh" "$OPT_DIR/load.sh"
 run chmod 0755 "$OPT_DIR/load.sh"
+
+if [ -f "$STAGE_DIR/usbswitch" ]; then
+  echo "--- Installing usbswitch helper ---"
+  run cp "$STAGE_DIR/usbswitch" "$OPT_DIR/usbswitch"
+  run chmod 0755 "$OPT_DIR/usbswitch"
+fi
 
 if [ "$WITH_WPA" = "1" ]; then
   echo "--- Installing static wpa_supplicant (+ wpa_cli if present) ---"

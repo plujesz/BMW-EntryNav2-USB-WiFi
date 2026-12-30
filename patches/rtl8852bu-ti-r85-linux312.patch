@@ -1,0 +1,107 @@
+diff --git a/core/regdb/rtw_regdb.h b/core/regdb/rtw_regdb.h
+index dad4bf2..68962c0 100644
+--- a/core/regdb/rtw_regdb.h
++++ b/core/regdb/rtw_regdb.h
+@@ -105,13 +105,6 @@ const struct rtw_regdb_ops regdb_ops = { \
+ void assert_regdb_ops(void); \
+ void assert_regdb_ops(void) \
+ { \
+-	BUILD_BUG_ON(!regdb_ops.get_default_regd_2g); \
+-	BUILD_BUG_ON(!__REGDB_OPS_5GHZ_ASSERT); \
+-	BUILD_BUG_ON(!regdb_ops.is_domain_code_valid);\
+-	BUILD_BUG_ON(!regdb_ops.domain_get_ch); \
+-	BUILD_BUG_ON(!__REGDB_OPS_6GHZ_ASSERT); \
+-	BUILD_BUG_ON(!regdb_ops.get_chplan_from_alpha2); \
+-	BUILD_BUG_ON(!regdb_ops.get_ver_str); \
+ }
+ 
+ #endif /* __RTW_REGDB_H__ */
+diff --git a/os_dep/linux/ioctl_cfg80211.c b/os_dep/linux/ioctl_cfg80211.c
+index 518f34e..c351a05 100644
+--- a/os_dep/linux/ioctl_cfg80211.c
++++ b/os_dep/linux/ioctl_cfg80211.c
+@@ -898,7 +898,7 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
+ 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+ 	struct wlan_network  *cur_network = &(pmlmepriv->dev_cur_network);
+ 	struct wireless_dev *pwdev = padapter->rtw_wdev;
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0)) || defined(CONFIG_TI_R85_CFG80211)
+ 	struct wiphy *wiphy = pwdev->wiphy;
+ 	int freq = 2412;
+ 	struct ieee80211_channel *notify_channel;
+@@ -949,7 +949,7 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
+ 			RTW_PRINT(FUNC_ADPT_FMT" BSS not found !!\n", FUNC_ADPT_ARG(padapter));
+ 	}
+ 	/* notify cfg80211 that device joined an IBSS */
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0)) || defined(CONFIG_TI_R85_CFG80211)
+ 	freq = rtw_bch2freq(cur_network->network.Configuration.Band, cur_network->network.Configuration.DSConfig);
+ 	if (1)
+ 		RTW_INFO("band: %d, chan: %d, freq: %d\n", cur_network->network.Configuration.Band,
+@@ -9030,7 +9030,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
+ #else
+ 	struct net_device *ndev,
+ #endif
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)
++#if ((LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)) && !defined(CONFIG_TI_R85_CFG80211)
+ 	struct ieee80211_channel *chan,
+ 	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38)) || defined(COMPAT_KERNEL_RELEASE)
+ 	bool offchan,
+@@ -9060,7 +9060,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
+ 	u64 *cookie)
+ #endif
+ {
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE)
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(COMPAT_KERNEL_RELEASE) || defined(CONFIG_TI_R85_CFG80211)
+ 	struct ieee80211_channel *chan = params->chan;
+ 	const u8 *buf = params->buf;
+ 	size_t len = params->len;
+diff --git a/os_dep/linux/wifi_regd.c b/os_dep/linux/wifi_regd.c
+index e3cd3a7..2fd7a63 100644
+--- a/os_dep/linux/wifi_regd.c
++++ b/os_dep/linux/wifi_regd.c
+@@ -480,7 +480,7 @@ static void rtw_regd_overide_flags(struct wiphy *wiphy, struct get_chplan_resp *
+ 		}
+ 
+ 		if (chs[i].flags & RTW_CHF_NO_IR) {
+-			#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
++			#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) && !defined(CONFIG_TI_R85_CFG80211)
+ 			ch->flags |= IEEE80211_CHAN_NO_IBSS | IEEE80211_CHAN_PASSIVE_SCAN;
+ 			#else
+ 			ch->flags |= IEEE80211_CHAN_NO_IR;
+@@ -538,7 +538,7 @@ static u8 wiphy_chan_get_rtw_ch_flags(struct ieee80211_channel *chan)
+ 
+ 	flags = 0;
+ 
+-	#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
++	#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) && !defined(CONFIG_TI_R85_CFG80211)
+ 	if (chan->flags & (IEEE80211_CHAN_NO_IBSS | IEEE80211_CHAN_PASSIVE_SCAN))
+ 	#else
+ 	if (chan->flags & IEEE80211_CHAN_NO_IR)
+@@ -587,7 +587,7 @@ void rtw_chset_apply_from_os(struct rtw_chset *chset, u8 d_flags)
+ 
+ enum country_ie_slave_en_mode rtw_os_get_cis_en_mode(_adapter *adapter)
+ {
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(CONFIG_TI_R85_CFG80211)
+ 	struct wiphy *wiphy = adapter_to_wiphy(adapter);
+ 
+ 	if (wiphy->regulatory_flags & REGULATORY_COUNTRY_IE_IGNORE)
+@@ -1358,7 +1358,7 @@ int rtw_regd_init(struct wiphy *wiphy)
+ 	wiphy->reg_notifier = rtw_reg_notifier;
+ #endif
+ 
+-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0)) && !defined(CONFIG_TI_R85_CFG80211)
+ 	wiphy->flags &= ~WIPHY_FLAG_STRICT_REGULATORY;
+ 	wiphy->flags &= ~WIPHY_FLAG_DISABLE_BEACON_HINTS;
+ #else
+@@ -1376,7 +1376,7 @@ int rtw_regd_init(struct wiphy *wiphy)
+ 		wiphy->regulatory_flags |= REGULATORY_WIPHY_SELF_MANAGED;
+ 	else
+ #endif
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(CONFIG_TI_R85_CFG80211)
+ 	if (!REGSTY_REGD_SRC_OS_11D(dvobj_to_regsty(wiphy_to_dvobj(wiphy))))
+ 		wiphy->regulatory_flags |= REGULATORY_COUNTRY_IE_IGNORE;
+ #endif

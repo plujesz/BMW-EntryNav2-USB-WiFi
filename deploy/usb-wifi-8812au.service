@@ -1,5 +1,5 @@
 [Unit]
-Description=Load Realtek USB Wi-Fi driver (8812au/88x2bu, EntryNav2)
+Description=Load Realtek USB Wi-Fi driver (8812au/88x2bu/8852bu, EntryNav2)
 After=local-fs.target systemd-udev-settle.service
 ConditionPathExists=!/var/local/data/usb-wifi/disable
 

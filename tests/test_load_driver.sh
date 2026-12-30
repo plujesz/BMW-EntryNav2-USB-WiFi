@@ -36,6 +36,12 @@ fi
 if lsmod | grep -q "^${MOD_NAME} "; then
   echo "${MOD_NAME} already loaded"
   grep -H . "/sys/module/${MOD_NAME}/parameters/rtw_power_mgnt" "/sys/module/${MOD_NAME}/parameters/rtw_ips_mode" "/sys/module/${MOD_NAME}/parameters/rtw_enusbss" "/sys/module/${MOD_NAME}/parameters/rtw_channel_plan" 2>/dev/null || true
+elif [ "$MOD_NAME" = "8852bu" ]; then
+  insmod "$KO_PATH" \
+    "ifname=$IFACE" \
+    "rtw_channel_plan=$CHANNEL_PLAN" \
+    "rtw_ips_mode=$IPS_MODE"
+  echo "insmod succeeded"
 else
   insmod "$KO_PATH" \
     "ifname=$IFACE" \
@@ -49,7 +55,7 @@ fi
 sleep 2
 
 echo "--- lsmod & power-save params ---"
-lsmod | grep -E '^(8812au|88x2bu|cfg80211|compat|rfkill) ' || true
+lsmod | grep -E '^(8812au|88x2bu|8852bu|cfg80211|compat|rfkill) ' || true
 grep -H . "/sys/module/${MOD_NAME}/parameters/rtw_power_mgnt" "/sys/module/${MOD_NAME}/parameters/rtw_ips_mode" "/sys/module/${MOD_NAME}/parameters/rtw_enusbss" "/sys/module/${MOD_NAME}/parameters/rtw_channel_plan" 2>/dev/null || true
 
 echo "--- Network interfaces (check for udev wlan0/wlan1 interactions) ---"
