@@ -204,6 +204,8 @@ Verified in-car on TP-Link Archer T2U Nano V1 (`2357:011e`):
 
 ## Credits & License / Legal
 
+- **`patches/`:** GNU GPL v2.0 (see [`patches/LICENSE`](patches/LICENSE)), matching the Linux kernel and upstream Realtek drivers.
+- **Everything else in this repository (`scripts/`, `deploy/`, `tests/`, `tools/usbswitch/`):** GNU GPL v3.0 or later (see [`LICENSE`](LICENSE)).
 - Driver patches apply to GPLv2 upstream trees: [`gnab/rtl8812au`](https://github.com/gnab/rtl8812au), [`cilynx/rtl88x2bu`](https://github.com/cilynx/rtl88x2bu), and [`morrownr/rtl8852bu-20250826`](https://github.com/morrownr/rtl8852bu-20250826) (`b6a299b4`).
 - **`patches/compat312.h`** (GPL-2.0) and **`tools/usbswitch/usbswitch.c`** (GPL-3.0-or-later, C port of `usb-wifi/tools/usbswitch/src/main.rs`) are adapted from [`aleksperic/EntryNav2-CarPlay`](https://github.com/aleksperic/EntryNav2-CarPlay/tree/usb-wifi/usb-wifi) (`usb-wifi` branch), who also pioneered TX20U Nano (`35bc:0108`) bring-up and `0bda:1a2b` mode switching on EntryNav2 `3.12.25-FR21.0`. *(Note: unlike that branch, which ships a separate vanilla `3.12.25` `cfg80211.ko`, this repo patches `8852bu.ko` to share EntryNav2's stock TI `R8.5` `cfg80211.ko`.)*
 - Verified NBT USB adapter IDs cross-checked against [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) and [`aurimelisprojects/nbt-wireless`](https://github.com/aurimelisprojects/nbt-wireless) (`2357:011e`, `2357:011f`, `2357:0120`, `2357:012d`, `2357:012e`, `2c4e:010a` — all covered by `8812au.ko` and `88x2bu.ko`).
