@@ -22,8 +22,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$DRIVER" in
-  auto|8812au|88x2bu|both) ;;
-  *) echo "push_deploy.sh: invalid --driver '$DRIVER' (expected auto|8812au|88x2bu|both)" >&2; exit 2 ;;
+  auto|8812au|88x2bu|8852bu|both|all) ;;
+  *) echo "push_deploy.sh: invalid --driver '$DRIVER' (expected auto|8812au|88x2bu|8852bu|both|all)" >&2; exit 2 ;;
 esac
 
 SSH_OPTS=(
@@ -42,38 +42,44 @@ _ssh() {
   fi
 }
 
-if [ "$DRIVER" = "auto" ]; then
-  echo "=== Detecting USB Wi-Fi adapter on $CAR_USER@$CAR_HOST ==="
-  DETECTED="$(_ssh 'sh -s -- --detect' < "$ROOT_DIR/deploy/load.sh" || true)"
-  case "$DETECTED" in
-    8812au)
-      echo "Detected 8812au adapter"
-      DRIVER="8812au"
-      ;;
-    88x2bu)
-      echo "Detected 88x2bu adapter"
-      DRIVER="88x2bu"
-      ;;
-    "8812au 88x2bu")
-      echo "Detected both 8812au and 88x2bu adapters"
-      DRIVER="both"
-      ;;
-    *)
-      if [ -f "$ROOT_DIR/build/8812au.ko" ] && [ -f "$ROOT_DIR/build/88x2bu.ko" ]; then
-        echo "No supported USB adapter detected yet; staging both drivers"
-        DRIVER="both"
-      elif [ -f "$ROOT_DIR/build/8812au.ko" ]; then
-        echo "No supported USB adapter detected yet; staging available 8812au.ko"
-        DRIVER="8812au"
-      elif [ -f "$ROOT_DIR/build/88x2bu.ko" ]; then
-        echo "No supported USB adapter detected yet; staging available 88x2bu.ko"
-        DRIVER="88x2bu"
-      else
-        echo "push_deploy.sh: no driver module found in $ROOT_DIR/build/" >&2
-        exit 1
-      fi
-      ;;
-  esac
+STAGE_MODS=""
+case "$DRIVER" in
+  8812au|88x2bu|8852bu)
+    STAGE_MODS="$DRIVER"
+    ;;
+  both)
+    STAGE_MODS="8812au 88x2bu"
+    ;;
+  all)
+    for m in 8812au 88x2bu 8852bu; do
+      [ -f "$ROOT_DIR/build/${m}.ko" ] && STAGE_MODS="${STAGE_MODS:+$STAGE_MODS }$m"
+    done
+    ;;
+  auto)
+    echo "=== Detecting USB Wi-Fi adapter on $CAR_USER@$CAR_HOST ==="
+    DETECTED="$(_ssh 'sh -s -- --detect' < "$ROOT_DIR/deploy/load.sh" || true)"
+    if [ -n "$DETECTED" ]; then
+      echo "Detected adapter driver(s): $DETECTED"
+      for m in $DETECTED; do
+        if [ -f "$ROOT_DIR/build/${m}.ko" ]; then
+          STAGE_MODS="${STAGE_MODS:+$STAGE_MODS }$m"
+        else
+          echo "push_deploy.sh: warning: detected $m adapter, but $ROOT_DIR/build/${m}.ko is missing" >&2
+        fi
+      done
+    fi
+    if [ -z "$STAGE_MODS" ]; then
+      for m in 8812au 88x2bu 8852bu; do
+        [ -f "$ROOT_DIR/build/${m}.ko" ] && STAGE_MODS="${STAGE_MODS:+$STAGE_MODS }$m"
+      done
+      [ -n "$STAGE_MODS" ] && echo "No supported USB adapter detected yet; staging available driver(s): $STAGE_MODS"
+    fi
+    ;;
+esac
+
+if [ -z "$STAGE_MODS" ]; then
+  echo "push_deploy.sh: no driver module found in $ROOT_DIR/build/" >&2
+  exit 1
 fi
 
 PASS_ARGS=(--driver "$DRIVER" "${PASS_ARGS[@]}")
@@ -81,23 +87,25 @@ PASS_ARGS=(--driver "$DRIVER" "${PASS_ARGS[@]}")
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-if [ "$DRIVER" = "8812au" ] || [ "$DRIVER" = "both" ]; then
-  cp "$ROOT_DIR/build/8812au.ko" "$STAGE/"
-fi
-if [ "$DRIVER" = "88x2bu" ] || [ "$DRIVER" = "both" ]; then
-  cp "$ROOT_DIR/build/88x2bu.ko" "$STAGE/"
-fi
+for m in $STAGE_MODS; do
+  cp "$ROOT_DIR/build/${m}.ko" "$STAGE/"
+done
 cp "$ROOT_DIR/deploy/load.sh" "$STAGE/"
 cp "$ROOT_DIR/deploy/install.sh" "$STAGE/"
 cp "$ROOT_DIR/deploy/uninstall.sh" "$STAGE/"
 cp "$ROOT_DIR/deploy/usb-wifi-8812au.service" "$STAGE/"
 chmod +x "$STAGE/load.sh" "$STAGE/install.sh" "$STAGE/uninstall.sh"
 
+if [ -f "$ROOT_DIR/build/usbswitch/usbswitch" ]; then
+  cp "$ROOT_DIR/build/usbswitch/usbswitch" "$STAGE/"
+  chmod +x "$STAGE/usbswitch"
+fi
+
 if [ "$WITH_WPA" = "1" ]; then
   cp "$ROOT_DIR/build/wpa_supplicant/wpa_supplicant" "$STAGE/"
   [ -f "$ROOT_DIR/build/wpa_supplicant/wpa_cli" ] && cp "$ROOT_DIR/build/wpa_supplicant/wpa_cli" "$STAGE/"
 fi
 
-echo "=== Staging & running install.sh (--driver $DRIVER) on $CAR_USER@$CAR_HOST ==="
+echo "=== Staging & running install.sh (--driver $DRIVER: $STAGE_MODS) on $CAR_USER@$CAR_HOST ==="
 INSTALL_ARGS="${PASS_ARGS[*]:-}"
 tar -C "$STAGE" -cf - . | _ssh "rm -rf '$REMOTE_STAGE' && mkdir -p '$REMOTE_STAGE' && tar -C '$REMOTE_STAGE' -xf - && sh '$REMOTE_STAGE/install.sh' --stage '$REMOTE_STAGE' $INSTALL_ARGS && rm -rf '$REMOTE_STAGE'"

@@ -1,6 +1,6 @@
 # BMW-EntryNav2-USB-WiFi
 
-USB Wi-Fi kernel drivers (**`8812au.ko`** and **`88x2bu.ko`**) plus optional static `musl` `wpa_supplicant` / `wpa_cli` for **BMW HU_ENTRYNAV2 units without built-in Wi-Fi** (no internal WLAN module / factory antenna), running Linux `3.12.25-FR21.0` in USB Host mode.
+USB Wi-Fi kernel drivers (**`8812au.ko`**, **`88x2bu.ko`**, and **`8852bu.ko`**) plus static `musl` **`usbswitch`** (for `0bda:1a2b` mode switching) and optional static `musl` `wpa_supplicant` / `wpa_cli` for **BMW HU_ENTRYNAV2 units without built-in Wi-Fi** (no internal WLAN module / factory antenna), running Linux `3.12.25-FR21.0` in USB Host mode.
 
 > Units with factory internal Wi-Fi can already use BMW's native `wland` / `wlan0` AP directly.
 >
@@ -23,10 +23,16 @@ USB Wi-Fi kernel drivers (**`8812au.ko`** and **`88x2bu.ko`**) plus optional sta
 | TP-Link Archer T3U V1 | RTL8812BU / 8822BU | `2357:012d` | `88x2bu.ko` |
 | TP-Link Archer T3U Nano | RTL8812BU / 8822BU | `2357:012e` | `88x2bu.ko` |
 | Mercusys MA30N | RTL8812BU / 8822BU | `2c4e:010a` | `88x2bu.ko` |
+| TP-Link Archer TX20U | RTL8832BU / 8852BU | `35bc:0100` (CD: `0bda:1a2b`) | `8852bu.ko` + `usbswitch` |
+| TP-Link Archer TX20U Nano | RTL8832BU / 8852BU | `35bc:0108` (CD: `0bda:1a2b`) | `8852bu.ko` + `usbswitch` |
 
-Additional upstream OEM IDs are compiled in (**54** total in `8812au.ko`, **18** in `88x2bu.ko`). Check yours with `modinfo <driver>.ko | grep alias` or `os_dep/linux/usb_intf.c`.
+Additional upstream OEM IDs are compiled in (**52** unique in `8812au.ko`, **18** in `88x2bu.ko`, **16** in `8852bu.ko`). Check yours with `modinfo <driver>.ko | grep alias` or `os_dep/linux/usb_intf.c`.
 
-**Not supported:** TP-Link Archer T2UB Nano (Wi-Fi+BT combo), TP-Link TX20U (RTL8832AU / Wi-Fi 6).
+> **Mode-switchable Realtek adapters (`0bda:1a2b`):** Some adapters (including Archer TX20U / TX20U Nano and other Realtek sticks) first enumerate as a virtual driver CD (`0bda:1a2b`). `deploy/load.sh` automatically runs the static C `usbswitch` helper (strict allowlist: `0bda:1a2b` only) before driver detection and waits 4 s for USB re-enumeration.
+>
+> **Note on Wi-Fi 6 (`8852bu.ko`):** EntryNav2 ships `hostapd v2.1-devel` (pre-Wi-Fi 6), so AP mode operates in 802.11a/n/ac rather than 802.11ax.
+
+**Not supported:** TP-Link Archer T2UB Nano (Wi-Fi+BT combo), TP-Link Archer TX20U Plus (`2357:013f` / `2357:0141`, RTL8832AU — different chipset from TX20U / TX20U Nano).
 
 ---
 
@@ -69,12 +75,15 @@ This repo provides the **USB Wi-Fi driver (`wlan1`) only**. **Neither `EntryNav2
 
 ## Deploy Options & Uninstall
 
-Installs only `/opt/usb-wifi/` (`8812au.ko` and/or `88x2bu.ko`, `load.sh`, optional `wpa_supplicant` + `wpa_cli`) and `/etc/systemd/system/usb-wifi-8812au.service`. Test scripts under `tests/` are never deployed to the head unit.
+Installs only `/opt/usb-wifi/` (`8812au.ko`, `88x2bu.ko`, and/or `8852bu.ko`, `load.sh`, `usbswitch` if built, optional `wpa_supplicant` + `wpa_cli`) and `/etc/systemd/system/usb-wifi-8812au.service`. Test scripts under `tests/` are never deployed to the head unit.
 
 ```bash
-./deploy/push_deploy.sh                        # 8812au.ko + systemd
-./deploy/push_deploy.sh --driver 88x2bu        # 88x2bu.ko + systemd
-./deploy/push_deploy.sh --driver both          # both drivers + systemd
+./deploy/push_deploy.sh                        # auto-detect (or stage all built drivers) + usbswitch + systemd
+./deploy/push_deploy.sh --driver 8812au        # 8812au.ko only
+./deploy/push_deploy.sh --driver 88x2bu        # 88x2bu.ko only
+./deploy/push_deploy.sh --driver 8852bu        # 8852bu.ko only
+./deploy/push_deploy.sh --driver all           # all built drivers (8812au, 88x2bu, 8852bu)
+./deploy/push_deploy.sh --driver both          # legacy alias: 8812au + 88x2bu
 ./deploy/push_deploy.sh --with-wpa-supplicant  # also install static wpa_supplicant + wpa_cli
 ```
 
@@ -124,6 +133,8 @@ sudo apt install build-essential bc bison flex libssl-dev libelf-dev lzop wget c
 # 4. Patch, cross-compile, strip, and CRC-verify drivers
 ./scripts/build_driver.sh    # -> build/8812au.ko (APPLY_PATCH=1 to reset & reapply patch)
 ./scripts/build_88x2bu.sh    # -> build/88x2bu.ko (auto-clones cilynx/rtl88x2bu)
+./scripts/build_8852bu.sh    # -> build/8852bu.ko (auto-clones morrownr/rtl8852bu-20250826)
+./scripts/build_usbswitch.sh # -> build/usbswitch/usbswitch (static musl C helper for 0bda:1a2b)
 
 # 5. Optional: static musl ARMv7 wpa_supplicant + wpa_cli
 # Defaults to build/arm-linux-musleabihf-cross or PATH (override with MUSL_TC=...)
@@ -143,14 +154,20 @@ Verified in-car on TP-Link Archer T2U Nano V1 (`2357:011e`):
 
 ```text
 ├── patches/
+│   ├── compat312.h                       # Linux 3.12.25 shims (strscpy, ktime_get_raw, radiotap)
 │   ├── rtl8812au-ti-r85-linux312.patch   # 8812au: TI R8.5 cfg80211, 3.12, EFUSE chplan, T2U v3 PID
-│   └── rtl88x2bu-ti-r85-linux312.patch   # 88x2bu: TI R8.5 cfg80211, Mercusys MA30N PID
+│   ├── rtl88x2bu-ti-r85-linux312.patch   # 88x2bu: TI R8.5 cfg80211, Mercusys MA30N PID
+│   └── rtl8852bu-ti-r85-linux312.patch   # 8852bu: TI R8.5 cfg80211 + GCC 4.7 rtw_regdb.h fix
+├── tools/
+│   └── usbswitch/usbswitch.c             # Static C usbdevfs eject helper (0bda:1a2b only)
 ├── scripts/
 │   ├── fetch_car_dump.sh                 # Read-only SSH dump -> dump/ (git-ignored)
 │   ├── extract_symvers.sh                # LZ4 zImage -> vmlinux.bin -> dump/Module.symvers
 │   ├── setup_build_env.sh                # Toolchain, 3.12.25, TI R8.5 headers, rtl8812au
 │   ├── build_driver.sh                   # Build, strip, and CRC-verify build/8812au.ko
 │   ├── build_88x2bu.sh                   # Build, strip, and CRC-verify build/88x2bu.ko
+│   ├── build_8852bu.sh                   # Build, strip, and CRC-verify build/8852bu.ko
+│   ├── build_usbswitch.sh                # Build static musl ARMv7 usbswitch binary
 │   ├── build_wpa_supplicant.sh           # Build static musl ARMv7 wpa_supplicant + wpa_cli
 │   └── verify_car_compat.sh              # Verify .ko vermagic, CRCs & wiphy layout
 ├── deploy/
@@ -174,6 +191,8 @@ Verified in-car on TP-Link Archer T2U Nano V1 (`2357:011e`):
 - **Driver patches:**
   - `rtl8812au` (`gnab/rtl8812au` `4fa0ce3`): `cfg80211_put_bss(wiphy, bss)`, `rtw_sme_state` replacing removed `pwdev->sme_state`, `cfg80211_rx_mgmt(..., 0, gfp)`, `cfg80211_mgmt_tx_params`, Linux `< 4.14` `kernel_read`/`kernel_write` signatures, `rtw_channel_plan=` EFUSE override + logging, and Archer T2U v3 (`2357:011f`).
   - `rtl88x2bu` (`cilynx/rtl88x2bu` `v5.8.7.1`): `CONFIG_TI_R85_CFG80211` guards for `cfg80211_ibss_joined`, `cfg80211_mgmt_tx_params`, `IEEE80211_CHAN_NO_IR`, and `wiphy->regulatory_flags`; built with `-DCONFIG_FORCE_SW_CHANNEL_PLAN`; adds Mercusys MA30N (`2c4e:010a`).
+  - `rtl8852bu` (`morrownr/rtl8852bu-20250826` `b6a299b4`): compiled against the same TI `R8.5` `build/r85_inc` headers (no separate `cfg80211.ko` replacement needed), using `patches/compat312.h`, `CONFIG_TI_R85_CFG80211` guards in `ioctl_cfg80211.c` / `wifi_regd.c`, `_PLATFORM_FILES=platform/platform_ops.o`, and a GCC 4.7 `BUILD_BUG_ON` workaround in `core/regdb/rtw_regdb.h`. `load.sh` passes only supported parameters (`ifname`, `rtw_channel_plan`, `rtw_ips_mode`).
+  - **BMW `3.12.25-FR21.0` struct-layout note:** [`aleksperic/EntryNav2-CarPlay`](https://github.com/aleksperic/EntryNav2-CarPlay/tree/usb-wifi/usb-wifi) identified 3 extra fields in BMW's `3.12.25-FR21.0` headers (`vm_prfile` in `mm_types.h`, `mod_kallsyms` in `module.h`, `tgid` in `ftrace_event.h`) not yet applied to `build/linux-3.12.25` — worth adding if any driver touches those fields.
 - **EFUSE channel plan mask (`hw=0xba`):** Archer T2U Nano V1 sets `EEPROM_CHANNEL_PLAN_BY_HW_MASK` (`0x80`), which caused unpatched `gnab/rtl8812au` to ignore `rtw_channel_plan=0x11` and drop all 5 GHz channels during scans. Fixed in `hal/hal_com.c`; `load.sh` passes `rtw_channel_plan=0x11` (ch 1–11, 36–48, 149–165 active scan).
 - **Power saving:** `iw dev wlan1 set power_save off` does **not** disable Realtek's internal LPS/IPS/USB-suspend parameters. `load.sh` passes `rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0`. For permanent STA links, pair with periodic keepalive traffic so `hostapd` does not age out `wlan1`.
 - **Never `rmmod`:** `gnab/rtl8812au` v4.2.3 can hang/watchdog-reboot on `rmmod 8812au` (especially after stopping `wpa_supplicant`). `deploy/load.sh` and `usb-wifi-8812au.service` intentionally never call `rmmod`.
@@ -183,8 +202,10 @@ Verified in-car on TP-Link Archer T2U Nano V1 (`2357:011e`):
 
 ---
 
-## License / Legal
+## Credits & License / Legal
 
-- Driver patches apply to GPLv2 upstream trees: [`gnab/rtl8812au`](https://github.com/gnab/rtl8812au) and [`cilynx/rtl88x2bu`](https://github.com/cilynx/rtl88x2bu).
+- Driver patches apply to GPLv2 upstream trees: [`gnab/rtl8812au`](https://github.com/gnab/rtl8812au), [`cilynx/rtl88x2bu`](https://github.com/cilynx/rtl88x2bu), and [`morrownr/rtl8852bu-20250826`](https://github.com/morrownr/rtl8852bu-20250826) (`b6a299b4`).
+- **`patches/compat312.h`** (GPL-2.0) and **`tools/usbswitch/usbswitch.c`** (GPL-3.0-or-later, C port of `usb-wifi/tools/usbswitch/src/main.rs`) are adapted from [`aleksperic/EntryNav2-CarPlay`](https://github.com/aleksperic/EntryNav2-CarPlay/tree/usb-wifi/usb-wifi) (`usb-wifi` branch), who also pioneered TX20U Nano (`35bc:0108`) bring-up and `0bda:1a2b` mode switching on EntryNav2 `3.12.25-FR21.0`. *(Note: unlike that branch, which ships a separate vanilla `3.12.25` `cfg80211.ko`, this repo patches `8852bu.ko` to share EntryNav2's stock TI `R8.5` `cfg80211.ko`.)*
+- Verified NBT USB adapter IDs cross-checked against [`valinet/nbt-aacp`](https://github.com/valinet/nbt-aacp) and [`aurimelisprojects/nbt-wireless`](https://github.com/aurimelisprojects/nbt-wireless) (`2357:011e`, `2357:011f`, `2357:0120`, `2357:012d`, `2357:012e`, `2c4e:010a` — all covered by `8812au.ko` and `88x2bu.ko`).
 - `wpa_supplicant` / `wpa_cli` (BSD) and `libnl-3` (LGPLv2.1) are fetched from `w1.fi` and `github.com/thom311/libnl`.
 - Do **not** commit or redistribute BMW firmware, `zImage`, `kallsyms.txt`, `cfg80211.ko`, `compat.ko`, or `Module.symvers` extracted from a head unit.
