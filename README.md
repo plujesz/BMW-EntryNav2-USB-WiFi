@@ -39,7 +39,7 @@ Additional upstream OEM IDs are compiled in (**52** unique in `8812au.ko`, **18*
 ## Quick Start
 
 1. **Plug a supported USB Wi-Fi adapter** (e.g., Archer T2U Nano V1) into the **armrest USB port** *(optional during install — if no adapter is plugged in, all available drivers are installed for hotplug)*.
-2. **Extract the release tarball** and `cd` into it (artifacts are already placed under `build/` — no manual copying needed):
+2. **Download and extract the [latest release tarball](https://github.com/plujesz/BMW-EntryNav2-USB-WiFi/releases/latest)**, then `cd` into it (artifacts are already placed under `build/` — no manual copying needed):
    ```bash
    tar -xzf BMW-EntryNav2-USB-WiFi-v*.tar.gz
    cd BMW-EntryNav2-USB-WiFi-v*
