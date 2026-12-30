@@ -8,7 +8,7 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 ROOT="/"
 STAGE_DIR="$SCRIPT_DIR"
-DRIVER="8812au"
+DRIVER="auto"
 WITH_WPA=0
 WITH_SYSTEMD=1
 NO_REMOUNT=0
@@ -19,7 +19,7 @@ usage() {
 Usage: install.sh [options]
   --root PATH            Target root directory (default: /; useful for fake-root testing)
   --stage PATH           Directory containing 8812au.ko/88x2bu.ko, load.sh, unit (+ optional wpa_*)
-  --driver NAME          Driver to install: 8812au (default) | 88x2bu | both
+  --driver NAME          Driver to install: auto (default) | 8812au | 88x2bu | both
   --with-wpa-supplicant  Also install static wpa_supplicant and wpa_cli to /opt/usb-wifi/
   --no-systemd           Skip installing/enabling usb-wifi-8812au.service
   --no-remount           Skip mount -o remount,rw/ro /
@@ -43,8 +43,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$DRIVER" in
-  8812au|88x2bu|both) ;;
-  *) echo "install.sh: invalid --driver '$DRIVER' (expected 8812au|88x2bu|both)" >&2; exit 2 ;;
+  auto|8812au|88x2bu|both) ;;
+  *) echo "install.sh: invalid --driver '$DRIVER' (expected auto|8812au|88x2bu|both)" >&2; exit 2 ;;
 esac
 
 if [ "$ROOT" = "/" ]; then
@@ -75,13 +75,45 @@ require_file() {
   fi
 }
 
+require_file "$STAGE_DIR/load.sh"
+if [ "$DRIVER" = "auto" ]; then
+  DETECTED="$(sh "$STAGE_DIR/load.sh" --detect)"
+  case "$DETECTED" in
+    8812au)
+      echo "install.sh: auto-detected 8812au adapter"
+      DRIVER="8812au"
+      ;;
+    88x2bu)
+      echo "install.sh: auto-detected 88x2bu adapter"
+      DRIVER="88x2bu"
+      ;;
+    "8812au 88x2bu")
+      echo "install.sh: auto-detected both 8812au and 88x2bu adapters"
+      DRIVER="both"
+      ;;
+    *)
+      if [ -f "$STAGE_DIR/8812au.ko" ] && [ -f "$STAGE_DIR/88x2bu.ko" ]; then
+        echo "install.sh: no supported USB adapter detected; installing both drivers"
+        DRIVER="both"
+      elif [ -f "$STAGE_DIR/8812au.ko" ]; then
+        echo "install.sh: no supported USB adapter detected; installing available 8812au.ko"
+        DRIVER="8812au"
+      elif [ -f "$STAGE_DIR/88x2bu.ko" ]; then
+        echo "install.sh: no supported USB adapter detected; installing available 88x2bu.ko"
+        DRIVER="88x2bu"
+      else
+        echo "install.sh: no driver module (.ko) found in $STAGE_DIR" >&2
+        exit 1
+      fi
+      ;;
+  esac
+fi
 if [ "$DRIVER" = "8812au" ] || [ "$DRIVER" = "both" ]; then
   require_file "$STAGE_DIR/8812au.ko"
 fi
 if [ "$DRIVER" = "88x2bu" ] || [ "$DRIVER" = "both" ]; then
   require_file "$STAGE_DIR/88x2bu.ko"
 fi
-require_file "$STAGE_DIR/load.sh"
 if [ "$WITH_SYSTEMD" = "1" ]; then
   require_file "$STAGE_DIR/usb-wifi-8812au.service"
 fi

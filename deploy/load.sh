@@ -5,6 +5,40 @@ set -eu
 
 OPT_DIR="${OPT_DIR:-/opt/usb-wifi}"
 CONF_PATH="${CONF_PATH:-/var/local/data/usb-wifi/usb-wifi.conf}"
+USB_SYSFS="${USB_SYSFS:-/sys/bus/usb/devices}"
+
+# Supported USB VID:PID tables generated from modinfo -F alias of 8812au.ko (52) & 88x2bu.ko (18).
+IDS_8812AU="0409:0408 0411:0242 0411:025d 0411:029b 04bb:0952 04bb:0953 04bb:0959 050d:1106 050d:1109 056e:4007 0586:3426 0789:016e 07b8:8812 0846:9052 0b05:17d2 0bda:0811 0bda:0821 0bda:0823 0bda:8812 0bda:881a 0bda:881b 0bda:881c 0bda:8822 0bda:a811 0df6:0074 0e66:0022 1058:0632 13b1:003f 1740:0100 2001:330e 2001:3313 2001:3314 2001:3315 2001:3316 2001:3318 2019:ab30 2019:ab32 20f4:805b 2357:0101 2357:0103 2357:010d 2357:010e 2357:011e 2357:011f 2357:0120 2357:0122 2604:0012 3823:6249 7392:a811 7392:a812 7392:a813 7392:a822"
+IDS_88X2BU="0846:9055 0b05:1841 0b05:184c 0bda:b812 0bda:b82c 13b1:0043 13b1:0045 2001:331c 2001:331e 2001:331f 20f4:808a 2357:0115 2357:012d 2357:012e 2357:0138 2c4e:010a 7392:b822 7392:c822"
+
+detect_drivers() {
+  found_8812au=0
+  found_88x2bu=0
+  for vfile in "$USB_SYSFS"/*/idVendor; do
+    [ -f "$vfile" ] || continue
+    devdir="${vfile%/idVendor}"
+    [ -f "$devdir/idProduct" ] || continue
+    IFS= read -r vid < "$vfile" || continue
+    IFS= read -r pid < "$devdir/idProduct" || continue
+    id="$(printf '%s:%s' "$vid" "$pid" | tr 'A-F' 'a-f')"
+    case " $IDS_8812AU " in
+      *" $id "*) found_8812au=1 ;;
+    esac
+    case " $IDS_88X2BU " in
+      *" $id "*) found_88x2bu=1 ;;
+    esac
+  done
+  out=""
+  if [ "$found_8812au" -eq 1 ]; then out="8812au"; fi
+  if [ "$found_88x2bu" -eq 1 ]; then out="${out:+$out }88x2bu"; fi
+  printf '%s
+' "$out"
+}
+
+if [ "${1:-}" = "--detect" ]; then
+  detect_drivers
+  exit 0
+fi
 
 DRIVER="auto"
 IFACE="wlan1"
@@ -43,12 +77,7 @@ load_one() {
   if grep -q "^${mod} " /proc/modules 2>/dev/null; then
     echo "usb-wifi: ${mod} already loaded"
   else
-    insmod "$ko" \
-      "ifname=$IFACE" \
-      "rtw_channel_plan=$CHANNEL_PLAN" \
-      "rtw_power_mgnt=$POWER_MGNT" \
-      "rtw_ips_mode=$IPS_MODE" \
-      "rtw_enusbss=$ENUSBSS"
+    insmod "$ko"       "ifname=$IFACE"       "rtw_channel_plan=$CHANNEL_PLAN"       "rtw_power_mgnt=$POWER_MGNT"       "rtw_ips_mode=$IPS_MODE"       "rtw_enusbss=$ENUSBSS"
     echo "usb-wifi: loaded ${mod} (ifname=$IFACE chplan=$CHANNEL_PLAN ps=$POWER_MGNT ips=$IPS_MODE usbss=$ENUSBSS)"
   fi
   return 0
@@ -63,12 +92,36 @@ case "$DRIVER" in
   8812au|88x2bu)
     load_one "$DRIVER" && LOADED=1 || { echo "usb-wifi: module not found: $OPT_DIR/${DRIVER}.ko" >&2; exit 1; }
     ;;
-  both|auto)
+  both)
     load_one 8812au && LOADED=1 || true
     load_one 88x2bu && LOADED=1 || true
     if [ "$LOADED" -eq 0 ]; then
       echo "usb-wifi: no driver module found in $OPT_DIR" >&2
       exit 1
+    fi
+    ;;
+  auto)
+    DETECTED="$(detect_drivers)"
+    if [ -n "$DETECTED" ]; then
+      echo "usb-wifi: detected USB adapter driver(s): $DETECTED"
+      for mod in $DETECTED; do
+        if load_one "$mod"; then
+          LOADED=1
+        else
+          echo "usb-wifi: warning: detected $mod adapter, but $OPT_DIR/${mod}.ko is not installed" >&2
+        fi
+      done
+      if [ "$LOADED" -eq 0 ]; then
+        exit 1
+      fi
+    else
+      echo "usb-wifi: no supported USB adapter detected yet; loading available module(s) for hotplug"
+      load_one 8812au && LOADED=1 || true
+      load_one 88x2bu && LOADED=1 || true
+      if [ "$LOADED" -eq 0 ]; then
+        echo "usb-wifi: no driver module found in $OPT_DIR" >&2
+        exit 1
+      fi
     fi
     ;;
   *)
