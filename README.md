@@ -30,7 +30,7 @@ Additional upstream OEM IDs are compiled in (**54** total in `8812au.ko`, **18**
 
 ---
 
-## Quick Start (Wireless CarPlay / Android Auto)
+## Quick Start
 
 1. **Plug a supported USB Wi-Fi adapter** (e.g., Archer T2U Nano V1) into the **armrest USB port**.
 2. **Download release artifacts** from GitHub Releases (or [build from source](#build-from-source) below), and place them under `build/` (`build/8812au.ko`, `build/88x2bu.ko`, and optionally `build/wpa_supplicant/{wpa_supplicant,wpa_cli}`). Verify checksums against `SHA256SUMS.txt`.
@@ -53,10 +53,15 @@ Additional upstream OEM IDs are compiled in (**54** total in `8812au.ko`, **18**
    ./deploy/push_deploy.sh             # installs 8812au.ko + load.sh + systemd unit
    ```
 
-### `EntryNav2-CarPlay` Integration
-- `EntryNav2-CarPlay`'s `hostapd` fallback backend **already targets `wlan1`** (`wlan0` is only used by BMW's native `wland` AP).
-- Optionally add `After=usb-wifi-8812au.service` to `entry-carplay.service`.
-- `EntryNav2-CarPlay` currently defaults its fallback AP to `channel(6U)` (2.4 GHz); with this driver + `load.sh` (`rtw_channel_plan=0x11`, `iw reg set PL`), you can use **5 GHz channel `36`**.
+### CarPlay & Android Auto Compatibility
+This repo provides the **USB Wi-Fi driver (`wlan1`) only**. **Neither `EntryNav2-CarPlay` nor `EntryNav2-Android-Auto` works out of the box** on Wi-Fi-less units — both need app-side changes for wireless use over `wlan1`:
+
+- **`EntryNav2-CarPlay`:** needs a patch + rebuild. Stock builds pick BMW's native `wland` / `wlan0` backend whenever `vmostd` is running (even with no `wlan0`) and default `hostapd` to 2.4 GHz ch 6. Wireless CarPlay over `8812au.ko` (`wlan1`, 5 GHz ch 36) was tested connecting and streaming video with:
+  - `isNativeEnvironmentPresent()` requiring `wlan0` + `carplay.conf` options (`ap_backend=hostapd`, `ap_channel=36`, `ap_country=PL`, `ap_udhcpd=0`; AirPlay runs over IPv6 link-local `fe80::`, so DHCP isn't needed),
+  - upstream PR #96 (default MFi coprocessor for wireless, merged to `main`), and
+  - upstream PR #93 (active BT dialing to the iPhone, open at time of writing).
+  - *(Known quirks: `gnab/rtl8812au` v4.2.3 leaves `iw dev wlan1 station dump` empty so `wifi-link` logs `0 station(s)` while `hostapd_cli` reports `num_sta[0]=1`; `ap_udhcpd=1` loops because `wlan1` has no IPv4 address.)*
+- **`EntryNav2-Android-Auto`:** expects BMW's native `wland` / `wlan0` AP (or USB cable mode on Wi-Fi-less units). No out-of-the-box `wlan1` / `hostapd` backend is documented.
 
 *(Scripts never embed SSH passwords. Pass `CAR_PASS=...` with `sshpass` installed, or use the interactive prompt with SSH `ControlMaster` reuse.)*
 
