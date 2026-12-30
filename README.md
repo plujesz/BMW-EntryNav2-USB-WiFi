@@ -91,6 +91,9 @@ Installs only `/opt/usb-wifi/` (`8812au.ko` and/or `88x2bu.ko`, `load.sh`, optio
   POWER_MGNT=0
   IPS_MODE=0
   ENUSBSS=0
+  # Optional 8812au-only radio limits (leave unset for module defaults):
+  # VHT_ENABLE=0   # disable 802.11ac VHT (keep 802.11n)
+  # BW_MODE=0      # 0=20 MHz only, 17(0x11)=2.4G 40/5G 40, default 33(0x21)=2.4G 40/5G 80
   WAIT_IFACE_SEC=10
   BRING_UP=0
   ```
@@ -172,11 +175,14 @@ Verified in-car on TP-Link Archer T2U Nano V1 (`2357:011e`):
 
 - **TI R8.5 `cfg80211` ABI mismatch:** EntryNav2 runs Linux `3.12.25-FR21.0`, **but** its `cfg80211.ko` is TI WiLink8 `R8.5` (`wl18xx` `cb51164`, Linux **`3.14.0-rc2`**, `backports` `0d46f43`) with **`09-cfg80211-wext-padding`** inserting `u8 padding[2048]` at the top of `struct wiphy` (`offsetof(rdev, wiphy.dev) = 0xa20`, `sizeof(rdev) = 0xc20`). Compiling against vanilla 3.12 headers panics the kernel; both drivers compile against `build/r85_inc`.
 - **Driver patches:**
-  - `rtl8812au` (`gnab/rtl8812au` `4fa0ce3`): `cfg80211_put_bss(wiphy, bss)`, `rtw_sme_state` replacing removed `pwdev->sme_state`, `cfg80211_rx_mgmt(..., 0, gfp)`, `cfg80211_mgmt_tx_params`, Linux `< 4.14` `kernel_read`/`kernel_write` signatures, `rtw_channel_plan=` EFUSE override + logging, and Archer T2U v3 (`2357:011f`).
+  - `rtl8812au` (`gnab/rtl8812au` `4fa0ce3`): `cfg80211_put_bss(wiphy, bss)`, `rtw_sme_state` replacing removed `pwdev->sme_state`, `cfg80211_rx_mgmt(..., 0, gfp)`, `cfg80211_mgmt_tx_params`, Linux `< 4.14` `kernel_read`/`kernel_write` signatures, `rtw_channel_plan=` EFUSE override + logging, `core/efuse/rtw_efuse.c` `u8 tmpidx` wrap-around infinite-loop fix (+ `bSurpriseRemoved`/`bDriverStopped` guards), and Archer T2U v3 (`2357:011f`).
   - `rtl88x2bu` (`cilynx/rtl88x2bu` `v5.8.7.1`): `CONFIG_TI_R85_CFG80211` guards for `cfg80211_ibss_joined`, `cfg80211_mgmt_tx_params`, `IEEE80211_CHAN_NO_IR`, and `wiphy->regulatory_flags`; built with `-DCONFIG_FORCE_SW_CHANNEL_PLAN`; adds Mercusys MA30N (`2c4e:010a`).
 - **EFUSE channel plan mask (`hw=0xba`):** Archer T2U Nano V1 sets `EEPROM_CHANNEL_PLAN_BY_HW_MASK` (`0x80`), which caused unpatched `gnab/rtl8812au` to ignore `rtw_channel_plan=0x11` and drop all 5 GHz channels during scans. Fixed in `hal/hal_com.c`; `load.sh` passes `rtw_channel_plan=0x11` (ch 1–11, 36–48, 149–165 active scan).
 - **Power saving:** `iw dev wlan1 set power_save off` does **not** disable Realtek's internal LPS/IPS/USB-suspend parameters. `load.sh` passes `rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0`. For permanent STA links, pair with periodic keepalive traffic so `hostapd` does not age out `wlan1`.
 - **Never `rmmod`:** `gnab/rtl8812au` v4.2.3 can hang/watchdog-reboot on `rmmod 8812au` (especially after stopping `wpa_supplicant`). `deploy/load.sh` and `usb-wifi-8812au.service` intentionally never call `rmmod`.
+- **USB disconnects, brownouts & replug hangs (`error -71`):** Under sustained 5 GHz TX+RX, nano adapters like the Archer T2U Nano can drop off USB (`usb 1-1: USB disconnect` cycling `devnum 2..127`, `device not accepting address, error -71`) — typically from **loose/shallow USB-A contact** in the recessed armrest port, overheating, or USB 2.0 `500 mA` power sag. Two things to know:
+  - **Driver hang fixed (`rtw_efuse.c`):** unpatched `gnab/rtl8812au` v4.2.3 used `u8 tmpidx` with `tmpidx < 1000` in `efuse_OneByteRead()`, wrapping `255 -> 0` forever if a USB glitch left `EFUSE_CTRL+3` unready — locking `khubd` at 100% CPU, blocking `systemd-udevd`/`reboot`, and aborting `ResetManager`. Fixed by switching `tmpidx` to `u32` and exiting on `bSurpriseRemoved`/`bDriverStopped`. (A surprise unplug while associated can still emit a non-fatal `cfg80211_netdev_notifier_call` `WARN_ON(wdev->current_bss)`.)
+  - **Mitigations:** check adapter seating (try not forcing it fully flush or test directly / with a powered USB hub), optionally set `VHT_ENABLE=0` and `BW_MODE=0` in `usb-wifi.conf` for STA mode (`hostapd` AP mode already runs 20 MHz non-VHT when configured without `ieee80211ac`/`HT40`; note `iw dev wlan1 set txpower fixed` is `#if 0`'d out in `gnab/rtl8812au` v4.2.3). Also run background Wi-Fi daemons via `systemd` rather than interactive SSH — BMW's `ResetMgr` Yellow-Screen-reboots the HU whenever a per-connection `sshd@*.service` fails on timeout.
 - **Udev rules:** BMW's `wlan-regulatory-domain.rules` sets `iw reg set XA` on `wlan0`, and `additional-wlan-interface.rules` runs `iw phy phy0 interface add wlan1 type managed` on `wlan*`. Using `ifname=wlan1` avoids the `XA` rule.
 - **Static `musl` `time_t`:** Static `musl` 1.2 (64-bit `time_t`) runs cleanly on Linux `3.12.25` — no dynamic `*_time64` imports, automatic syscall fallback on `ENOSYS`, and neither `wpa_supplicant` nor `libnl-3.10.0` uses `SO_TIMESTAMP`/`SIOCGSTAMP`/`SO_RCVTIMEO`/`SO_SNDTIMEO`.
 - **BusyBox `sleep` & read-only `/`:** EntryNav2 ships BusyBox `v1.21.1` (integer `sleep` only) and mounts `/etc/resolv.conf` read-only.

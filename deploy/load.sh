@@ -47,6 +47,8 @@ CHANNEL_PLAN="0x11"
 POWER_MGNT="0"
 IPS_MODE="0"
 ENUSBSS="0"
+VHT_ENABLE=""
+BW_MODE=""
 WAIT_IFACE_SEC="10"
 BRING_UP="0"
 
@@ -62,6 +64,8 @@ if [ -f "$CONF_PATH" ]; then
       POWER_MGNT=*)   POWER_MGNT="${line#POWER_MGNT=}" ;;
       IPS_MODE=*)     IPS_MODE="${line#IPS_MODE=}" ;;
       ENUSBSS=*)      ENUSBSS="${line#ENUSBSS=}" ;;
+      VHT_ENABLE=*)   VHT_ENABLE="${line#VHT_ENABLE=}" ;;
+      BW_MODE=*)      BW_MODE="${line#BW_MODE=}" ;;
       WAIT_IFACE_SEC=*) WAIT_IFACE_SEC="${line#WAIT_IFACE_SEC=}" ;;
       BRING_UP=*)     BRING_UP="${line#BRING_UP=}" ;;
     esac
@@ -77,8 +81,20 @@ load_one() {
   if grep -q "^${mod} " /proc/modules 2>/dev/null; then
     echo "usb-wifi: ${mod} already loaded"
   else
-    insmod "$ko"       "ifname=$IFACE"       "rtw_channel_plan=$CHANNEL_PLAN"       "rtw_power_mgnt=$POWER_MGNT"       "rtw_ips_mode=$IPS_MODE"       "rtw_enusbss=$ENUSBSS"
-    echo "usb-wifi: loaded ${mod} (ifname=$IFACE chplan=$CHANNEL_PLAN ps=$POWER_MGNT ips=$IPS_MODE usbss=$ENUSBSS)"
+    set -- "ifname=$IFACE" "rtw_channel_plan=$CHANNEL_PLAN" "rtw_power_mgnt=$POWER_MGNT" "rtw_ips_mode=$IPS_MODE" "rtw_enusbss=$ENUSBSS"
+    extra=""
+    if [ "$mod" = "8812au" ]; then
+      if [ -n "$VHT_ENABLE" ]; then
+        set -- "$@" "rtw_vht_enable=$VHT_ENABLE"
+        extra="${extra} vht=$VHT_ENABLE"
+      fi
+      if [ -n "$BW_MODE" ]; then
+        set -- "$@" "rtw_bw_mode=$BW_MODE"
+        extra="${extra} bw=$BW_MODE"
+      fi
+    fi
+    insmod "$ko" "$@"
+    echo "usb-wifi: loaded ${mod} (ifname=$IFACE chplan=$CHANNEL_PLAN ps=$POWER_MGNT ips=$IPS_MODE usbss=$ENUSBSS${extra})"
   fi
   return 0
 }
