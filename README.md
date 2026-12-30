@@ -185,6 +185,8 @@ Verified in-car on TP-Link Archer T2U Nano V1 (`2357:011e`):
 
 ## License / Legal
 
+- **`patches/`:** GNU GPL v2.0 (see [`patches/LICENSE`](patches/LICENSE)), matching the Linux kernel and upstream Realtek drivers.
+- **Everything else in this repository (`scripts/`, `deploy/`, `tests/`):** GNU GPL v3.0 or later (see [`LICENSE`](LICENSE)).
 - Driver patches apply to GPLv2 upstream trees: [`gnab/rtl8812au`](https://github.com/gnab/rtl8812au) and [`cilynx/rtl88x2bu`](https://github.com/cilynx/rtl88x2bu).
 - `wpa_supplicant` / `wpa_cli` (BSD) and `libnl-3` (LGPLv2.1) are fetched from `w1.fi` and `github.com/thom311/libnl`.
 - Do **not** commit or redistribute BMW firmware, `zImage`, `kallsyms.txt`, `cfg80211.ko`, `compat.ko`, or `Module.symvers` extracted from a head unit.
