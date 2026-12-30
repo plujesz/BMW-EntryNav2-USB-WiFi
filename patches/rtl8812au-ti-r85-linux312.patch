@@ -1,3 +1,46 @@
+diff --git a/core/efuse/rtw_efuse.c b/core/efuse/rtw_efuse.c
+index c81d590..1cc2401 100644
+--- a/core/efuse/rtw_efuse.c
++++ b/core/efuse/rtw_efuse.c
+@@ -417,7 +417,7 @@ efuse_OneByteRead(
+ 	IN	u8			*data,
+ 	IN	BOOLEAN		bPseudoTest)
+ {
+-	u8	tmpidx = 0;
++	u32	tmpidx = 0;
+ 	u8	bResult;
+ 
+ 	//DBG_871X("===> EFUSE_OneByteRead(), addr = %x\n", addr);
+@@ -447,12 +447,12 @@ efuse_OneByteRead(
+ 
+ 	rtw_write8(pAdapter, EFUSE_CTRL+3,  0x72);//read cmd	
+ 
+-	while(!(0x80 &rtw_read8(pAdapter, EFUSE_CTRL+3))&&(tmpidx<1000))
++	while(!(0x80 &rtw_read8(pAdapter, EFUSE_CTRL+3))&&(tmpidx<1000)&&!pAdapter->bSurpriseRemoved&&!pAdapter->bDriverStopped)
+ 	{
+ 		rtw_mdelay_os(1);
+ 		tmpidx++;
+ 	}
+-	if(tmpidx<1000)
++	if(tmpidx<1000&&!pAdapter->bSurpriseRemoved&&!pAdapter->bDriverStopped)
+ 	{			
+ 		*data=rtw_read8(pAdapter, EFUSE_CTRL);		
+ 		bResult = _TRUE;
+@@ -522,12 +522,12 @@ efuse_OneByteWrite(
+ 		rtw_write32(pAdapter, EFUSE_CTRL, efuseValue);
+ 	}
+ 
+-	while((0x80 &  rtw_read8(pAdapter, EFUSE_CTRL+3)) && (tmpidx<100) ){
++	while((0x80 &  rtw_read8(pAdapter, EFUSE_CTRL+3)) && (tmpidx<100) && !pAdapter->bSurpriseRemoved && !pAdapter->bDriverStopped){
+ 		rtw_mdelay_os(1);
+ 		tmpidx++;
+ 	}
+ 
+-	if(tmpidx<100)
++	if(tmpidx<100 && !pAdapter->bSurpriseRemoved && !pAdapter->bDriverStopped)
+ 	{
+ 		bResult = _TRUE;
+ 	}
 diff --git a/core/rtw_mlme_ext.c b/core/rtw_mlme_ext.c
 index 2b5deb5..62c1ce9 100644
 --- a/core/rtw_mlme_ext.c
